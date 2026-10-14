@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "streaming-lakehouse-rag"
+version = "0.1.0"
+description = "Real-time streaming Medallion Lakehouse (Kafka/Redpanda, PySpark, Apache Iceberg, dbt) with incremental LanceDB hybrid RAG, MCP server, and automated evals."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Varun Patel", email = "86823018+varunpatel11@users.noreply.github.com" }]
+dependencies = [
+  "pydantic>=2.7,<3.0",
+  "pydantic-settings>=2.2,<3.0",
+  "pyarrow>=16.0,<20.0",
+  "duckdb>=1.1,<2.0",
+  "dbt-core>=1.8,<2.0",
+  "dbt-duckdb>=1.8,<2.0",
+  "lancedb>=0.14,<1.0",
+  "tantivy>=0.22,<1.0",
+  "pyspark>=3.5,<3.6",
+  "pyiceberg[sql-sqlite]>=0.7,<1.0",
+  "fastapi>=0.115,<1.0",
+  "uvicorn>=0.30,<1.0",
+  "mcp>=1.2,<2.0",
+  "numpy>=1.26,<3.0",
+  "confluent-kafka>=2.5,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2,<9.0",
+  "httpx>=0.27,<1.0",
+  "ruff>=0.6,<1.0",
+]
+
+[project.scripts]
+slr = "streaming_lakehouse_rag.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
