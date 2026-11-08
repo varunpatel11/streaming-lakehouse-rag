@@ -1,0 +1,7 @@
+lakehouse_gold:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('SLR_DUCKDB_PATH', '../warehouse/analytics.duckdb') }}"
+      threads: 4

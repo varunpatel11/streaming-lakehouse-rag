@@ -1,0 +1,44 @@
+version: 2
+
+sources:
+  - name: silver
+    schema: main
+    tables:
+      - name: silver_market_events
+        description: "Deduplicated Apache Iceberg Silver market events."
+
+models:
+  - name: stg_market_events
+    description: "Cleaned Silver market events with derived inventory risk flags."
+    columns:
+      - name: event_id
+        tests:
+          - not_null
+          - unique
+      - name: sku
+        tests:
+          - not_null
+      - name: region
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["US", "EU", "ANZ", "LATAM"]
+
+  - name: fct_sku_anomalies
+    description: "Gold fact table tracking SKU price volatility, stockouts, and incident counts."
+    columns:
+      - name: sku
+        tests:
+          - not_null
+      - name: region
+        tests:
+          - not_null
+
+  - name: dim_product_health
+    description: "Gold dimension summarizing current price, inventory, and incident status per SKU."
+    columns:
+      - name: sku
+        tests:
+          - not_null
+          - unique
