@@ -62,7 +62,7 @@ Python 3.12, Apache Iceberg (PyIceberg and Spark catalog), PySpark Structured St
 
 ## Design decisions and trade-offs
 
-- **Two ingestion paths, one table layout.** The local path writes Iceberg with PyIceberg and a SQLite catalog, so tests run in seconds without a cluster. The Spark job writes the same Bronze and Silver tables from Kafka for the streaming case. Only the Spark dedup transform is unit-tested. The Kafka path is not exercised in CI and needs the Iceberg and Kafka connector jars at submit time.
+- **Two ingestion paths, one table layout.** The local path writes Iceberg with PyIceberg and a SQLite catalog, so tests run without a cluster. The Spark job writes the same Bronze and Silver tables from Kafka for the streaming case. Only the Spark dedup transform is unit-tested. The Kafka path is not exercised in CI and needs the Iceberg and Kafka connector jars at submit time.
 - **Latest-wins merge keyed on `event_id`.** Silver overwrites only the affected keys. Replays and duplicates are safe, but a late event with an older `updated_at` is ignored by design.
 - **Snapshot diffs instead of a separate CDC feed.** Iceberg snapshots already record what changed, so the index sync needs no extra infrastructure. The cost is a scan of two snapshots per sync, which grows with table size.
 - **Deterministic local embeddings.** The default embedder is a feature-hashing model, so CI is reproducible and needs no API key. It is mostly lexical; a hosted embedding model would plug in behind the same interface.
