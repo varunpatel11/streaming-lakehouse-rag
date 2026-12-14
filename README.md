@@ -1,78 +1,73 @@
 # streaming-lakehouse-rag
 
-**Real-Time Streaming Medallion Lakehouse + Incremental AI/RAG Serving Platform**
+[![CI](https://github.com/varunpatel11/streaming-lakehouse-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/varunpatel11/streaming-lakehouse-rag/actions/workflows/ci.yml)
 
-`streaming-lakehouse-rag` combines a fault-tolerant **Kafka/Redpanda -> PySpark -> Apache Iceberg -> dbt (DuckDB)** streaming lakehouse with an **incremental Change-Data-Capture (CDC) LanceDB vector/FTS index**, a **Model Context Protocol (MCP)** agent server, and an **automated RAG + latency evaluation harness**.
-
----
+A streaming lakehouse that lands product and market events in Apache Iceberg Bronze and Silver tables, builds Gold models with dbt on DuckDB, and keeps a hybrid search index in LanceDB up to date. The index is refreshed from Iceberg snapshot diffs, so only changed rows are re-embedded instead of the whole table. Results are served through FastAPI and an MCP server, and the full pipeline runs locally and in CI with no cloud services.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    P["Event Producer<br/>(Kafka / Local NDJSON)"] --> B["Apache Iceberg Bronze<br/>(Raw Append Log)"]
-    B -->|"Watermarked Dedup +<br/>Latest-Wins Merge"| S["Apache Iceberg Silver<br/>(Partitioned by Region)"]
-    S -->|"Automated DQ Gate<br/>(Key Parity + Null/Bounds)"| D["dbt + DuckDB Gold<br/>(fct_sku_anomalies, dim_product_health)"]
-    S -->|"Snapshot CDC Delta<br/>(Changed Rows Only)"| L["LanceDB Vector + Tantivy FTS<br/>(Hybrid RRF Retrieval)"]
-    D --> API["FastAPI &amp; MCP Server"]
+    P["Event producer<br/>Kafka / Redpanda or local NDJSON"] --> B["Iceberg Bronze<br/>raw append log"]
+    B -->|"dedup, latest-wins merge"| S["Iceberg Silver<br/>partitioned by region"]
+    S -->|"DQ gate"| G["dbt + DuckDB Gold<br/>fct_sku_anomalies, dim_product_health"]
+    S -->|"snapshot diff, changed rows only"| L["LanceDB<br/>vector + full-text index"]
+    G --> API["FastAPI and MCP server"]
     L --> API
-    API --> EVAL["Automated RAG + CDC<br/>Benchmark Harness"]
 ```
 
----
+## Key features
 
-## Key Engineering Highlights
+- **Iceberg Bronze and Silver**: raw events append to `bronze.market_events`. Silver keeps the latest version of each `event_id` by `updated_at`, so replaying a batch does not create duplicates.
+- **Spark Structured Streaming job**: reads from Kafka, applies a 15-minute watermark and upserts each micro-batch into Silver with `MERGE INTO`.
+- **Data-quality gate**: checks Bronze-to-Silver key parity, null keys and negative numeric values on each batch.
+- **Incremental index sync**: compares the current Silver snapshot with the last indexed snapshot and embeds only new or changed events.
+- **Hybrid retrieval**: LanceDB vector search and Tantivy full-text search, merged with Reciprocal Rank Fusion. Each hit cites its `event_id`, source URL and Iceberg snapshot.
+- **Gold models with dbt**: `stg_market_events`, `fct_sku_anomalies` and `dim_product_health`, with schema, uniqueness and accepted-values tests.
+- **Serving**: REST endpoints (`/rag/ask`, `/analytics/anomalies`, `/dq`) and MCP tools (`search_market_intelligence`, `query_gold_anomalies`, `get_lakehouse_dq_status`).
 
-- **Idempotent Medallion Lakehouse (Apache Iceberg):** Raw events land in `bronze.market_events`, then merge into `silver.market_events` with deterministic `updated_at` latest-wins deduplication and Iceberg snapshot tracking.
-- **Automated Data Quality & Parity Gate:** Verifies `1.0` Bronze-to-Silver unique key parity, zero null key violations, and non-negative numeric bounds on every batch.
-- **Incremental CDC Vector Sync (Zero Full Re-Indexing):** Compares Iceberg snapshots (`since_snapshot_id`) to extract only newly added or updated events, avoiding expensive full-table re-embedding.
-- **Hybrid Retrieval (Dense Vector + BM25 FTS + RRF):** Combines LanceDB cosine vector search with Tantivy full-text search via Reciprocal Rank Fusion (`1 / (60 + rank)`), returning metadata-filtered citations tied to `event_id`, `source_url`, and `iceberg_snapshot_id`.
-- **Gold Analytics via dbt + DuckDB:** Materializes `stg_market_events`, `fct_sku_anomalies`, and `dim_product_health` with schema/uniqueness/accepted-values `dbt test` assertions.
-- **MCP + FastAPI Serving:** Exposes `search_market_intelligence`, `query_gold_anomalies`, and `get_lakehouse_dq_status` over both REST (`/rag/ask`, `/analytics/anomalies`, `/dq`) and Model Context Protocol (`mcp`).
-
----
-
-## Quickstart (Local)
+## Quickstart
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Run unit & integration tests (Iceberg, dbt, Spark, LanceDB, FastAPI, MCP)
+# Tests (Spark test needs Java 17)
 pytest -v
 
-# Run end-to-end streaming pipeline (500 events, 15% injected duplicates)
+# Run the pipeline: generate 500 events with 15% duplicates, then Bronze -> Silver -> Gold -> index
 slr run-pipeline --events 500 --duplicate-rate 0.15
 
-# Run reproducible RAG + CDC speedup benchmark
+# Run the benchmark (writes benchmarks/latest_report.json)
 slr benchmark --events 1000 --updates 100
 
-# Start FastAPI server or MCP stdio server
+# Ask a question against the index
+slr search "price drop" --top-k 5
+
+# Serve over REST or MCP
 uvicorn streaming_lakehouse_rag.api:app --reload --port 8000
 python -m streaming_lakehouse_rag.mcp_server
 ```
 
-### Full Distributed Stack (Docker Compose)
+`docker compose up -d --build` starts Redpanda (Kafka API), MinIO (S3), an Iceberg REST catalog and the API container.
 
-```bash
-docker compose up -d --build
-```
+## Results
 
-Includes **Redpanda** (Kafka-compatible broker), **MinIO** (S3 object storage), **Iceberg REST Catalog**, and the **FastAPI** serving container.
+`slr benchmark` measures a full index rebuild against an incremental sync after a batch of updates. In the run recorded for this repo (2,000 synthetic events, 100 updated), the incremental sync embedded 95% fewer chunks and finished about 6.7x faster than a full rebuild (35 ms vs 230 ms on a laptop). The same command also reports retrieval recall, MRR and latency. Treat these as smoke checks on synthetic data, not as a retrieval-quality claim. CI runs a smaller version of the benchmark on every push.
 
----
+## Tech stack
 
-## Benchmarks (Verified Local Run)
+Python 3.12, Apache Iceberg (PyIceberg and Spark catalog), PySpark Structured Streaming, Kafka (Redpanda, confluent-kafka), dbt (dbt-duckdb), DuckDB, PyArrow, LanceDB, Tantivy, FastAPI, MCP, Docker Compose, pytest, ruff, GitHub Actions.
 
-Measured via `slr benchmark --events 2000 --updates 100` (2,300 raw events including 300 duplicates, 100 incremental CDC updates, deterministic 256-dim local hybrid embeddings):
+## Design decisions and trade-offs
 
-| Metric | Measured Result |
-| --- | --- |
-| Bronze -> Silver Iceberg Ingest Throughput | **22,209.1 events/sec** (2,300 raw -> 2,000 unique in `0.104s`) |
-| Automated DQ & Key Parity Gate | **100%** (`key_parity_ratio = 1.0`, 0 null/bounds violations, `dbt test` green) |
-| CDC Incremental vs. Full Re-index | **6.66x faster** (`34.54 ms` vs `229.99 ms`, **95.0%** fewer chunks embedded) |
-| Hybrid RAG Retrieval (Vector + BM25 RRF) | **Recall@5: 1.00**, **MRR@5: 1.00**, **Citation Groundedness: 1.00** (24 queries) |
-| Hybrid Search Latency | **p50: 8.84 ms** / **p95: 9.98 ms** |
+- **Two ingestion paths, one table layout.** The local path writes Iceberg with PyIceberg and a SQLite catalog, so tests run in seconds without a cluster. The Spark job writes the same Bronze and Silver tables from Kafka for the streaming case. Only the Spark dedup transform is unit-tested. The Kafka path is not exercised in CI and needs the Iceberg and Kafka connector jars at submit time.
+- **Latest-wins merge keyed on `event_id`.** Silver overwrites only the affected keys. Replays and duplicates are safe, but a late event with an older `updated_at` is ignored by design.
+- **Snapshot diffs instead of a separate CDC feed.** Iceberg snapshots already record what changed, so the index sync needs no extra infrastructure. The cost is a scan of two snapshots per sync, which grows with table size.
+- **Deterministic local embeddings.** The default embedder is a feature-hashing model, so CI is reproducible and needs no API key. It is mostly lexical; a hosted embedding model would plug in behind the same interface.
+- **Hybrid search with rank fusion.** Full-text search catches exact SKUs and retailer names that vectors miss. RRF merges the two lists without tuning score weights.
 
-Reproduce locally with `make bench` (outputs `benchmarks/latest_report.json`).
+## License
+
+MIT. See [LICENSE](LICENSE).
